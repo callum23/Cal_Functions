@@ -4414,43 +4414,6 @@ cal_full_dates <- function(x) {
 #...............................................................................
 #' Epidemic curve (epicurve)
 #...............................................................................
-#' Epidemic curve (epicurve)
-#'
-#' Stacked bar chart of cases over time, e.g. confirmed vs non-confirmed,
-#' so the total height shows the total potential burden.
-#'
-#' @param data     Data frame (one row per case, or pre-aggregated counts).
-#' @param x        Column name (string) holding the date / time period of onset.
-#' @param y        Column name (string) of pre-aggregated counts. If NULL
-#'                 (default), each row is counted as one case.
-#' @param group    Column name (string) to stack by, e.g. "case_status".
-#'                 Optional. The first level is drawn at the bottom.
-#' @param main_group  The level of `group` to place at the bottom of the
-#'                 stack in the darkest colour (e.g. "Confirmed").
-#' @param group_order Optional character vector giving the full stacking order,
-#'                 bottom to top (e.g. c("Confirmed", "Probable", "Possible")).
-#'                 `main_group` is moved to the bottom if not already first.
-#' @param colour   Character vector of colours, one per group level
-#'                 (named or in stacking order, darkest first). Optional.
-#' @param title,subtitle,caption  Optional plot text.
-#' @param bin_width  Bar width in x units (days for Date, e.g. 7 for weekly).
-#' @param date_breaks,date_labels  Passed to scale_x_date() when x is a Date.
-#' @param legend_title  Legend heading (defaults to the group column name).
-#'
-#' @return A ggplot object.
-#'
-#' @examples
-#' df_cases <- data.frame(
-#'   onset  = as.Date("2026-09-01") + sample(0:30, 250, replace = TRUE),
-#'   status = sample(c("Confirmed", "Probable", "Possible"), 250,
-#'                   replace = TRUE, prob = c(0.6, 0.3, 0.1))
-#' )
-#' epicurve(df_cases, x = "onset", group = "status",
-#'          main_group = "Confirmed",
-#'          group_order = c("Confirmed", "Probable", "Possible"),
-#'          title = "Outbreak epicurve",
-#'          subtitle = "By date of symptom onset")
-
 epicurve <- function(data,
                      x = "",
                      y = NULL,
@@ -4461,9 +4424,12 @@ epicurve <- function(data,
                      title = NULL,
                      subtitle = NULL,
                      caption = NULL,
-                     bin_width = 1,
+                     bin = "day",          # "day","week","month","quarter","year" or number of days
+                     week_start = 1,       # 1 = Monday ... 7 = Sunday (used when bin = "week")
                      date_breaks = ggplot2::waiver(),
                      date_labels = "%d %b",
+                     x_label = NULL,
+                     y_label = "Number of cases",
                      legend_title = NULL) {
   
   stopifnot(requireNamespace("ggplot2", quietly = TRUE),
@@ -4474,6 +4440,46 @@ epicurve <- function(data,
   if (identical(group, "")) group <- NULL
   if (!x %in% names(data)) stop("`x` must be a column name in `data`.")
   
+  is_date <- inherits(data[[x]], "Date")
+  
+  # ---- Binning -------------------------------------------------------------
+  valid_units <- c("day", "week", "month", "quarter", "year")
+  if (is.character(bin) && !bin %in% valid_units) {
+    stop("`bin` must be one of: ", paste(valid_units, collapse = ", "),
+         " or a number.")
+  }
+  if (is.character(bin) && !is_date) {
+    stop("Named `bin` units require `x` to be a Date column; use a number instead.")
+  }
+  
+  bar_width <- NULL  # per-bar width (days for dates, x units otherwise)
+  
+  if (is_date) {
+    d <- data[[x]]
+    
+    if (is.numeric(bin)) {
+      origin <- min(d, na.rm = TRUE)
+      start  <- origin + floor(as.numeric(d - origin) / bin) * bin
+    } else {
+      start <- switch(
+        bin,
+        day     = d,
+        week    = d - ((as.integer(format(d, "%u")) - week_start) %% 7),
+        month   = as.Date(format(d, "%Y-%m-01")),
+        quarter = {
+          m <- as.integer(format(d, "%m"))
+          as.Date(sprintf("%s-%02d-01", format(d, "%Y"), 3 * ((m - 1) %/% 3) + 1))
+        },
+        year    = as.Date(format(d, "%Y-01-01"))
+      )
+    }
+    data[[x]] <- start
+    
+  } else if (is.numeric(data[[x]])) {
+    bw <- if (is.numeric(bin)) bin else 1
+    data[[x]] <- floor(data[[x]] / bw) * bw
+  }
+  
   # ---- Aggregate -----------------------------------------------------------
   grp_cols <- c(x, group)
   plot_df <- data |>
@@ -4482,6 +4488,26 @@ epicurve <- function(data,
       n = if (is.null(y)) dplyr::n() else sum(.data[[y]], na.rm = TRUE),
       .groups = "drop"
     )
+  
+  # Bar widths, and centre each bar on its bin (so a weekly bar spans the week)
+  if (is_date) {
+    starts <- plot_df[[x]]
+    bar_width <- if (is.numeric(bin)) {
+      rep(bin, length(starts))
+    } else if (bin == "day") {
+      rep(1, length(starts))
+    } else if (bin == "week") {
+      rep(7, length(starts))
+    } else {
+      step <- c(month = "month", quarter = "3 months", year = "year")[[bin]]
+      vapply(starts, function(s) as.numeric(seq(s, by = step, length.out = 2)[2] - s),
+             numeric(1))
+    }
+    plot_df[[x]] <- starts + (bar_width - 1) / 2
+  } else {
+    bar_width <- rep(if (is.numeric(bin)) bin else 1, nrow(plot_df))
+  }
+  plot_df$bar_w <- bar_width
   
   # ---- Stacking order: main_group first (bottom, darkest) -----------------
   if (!is.null(group)) {
@@ -4519,15 +4545,12 @@ epicurve <- function(data,
   }
   
   # ---- Plot ----------------------------------------------------------------
-  is_date <- inherits(plot_df[[x]], "Date")
-  
   p <- ggplot2::ggplot(
     plot_df,
-    ggplot2::aes(x = .data[[x]], y = n,
+    ggplot2::aes(x = .data[[x]], y = n, width = bar_w,
                  fill = if (is.null(group)) NULL else .data[[group]])
   ) +
     ggplot2::geom_col(
-      width = bin_width,
       colour = "white", linewidth = 0.3,
       position = ggplot2::position_stack(reverse = TRUE)
     ) +
@@ -4540,7 +4563,7 @@ epicurve <- function(data,
     ) +
     ggplot2::labs(
       title = title, subtitle = subtitle, caption = caption,
-      x = NULL, y = "Number of cases",
+      x = x_label, y = y_label,
       fill = if (is.null(legend_title)) group else legend_title
     )
   
@@ -4587,23 +4610,47 @@ epicurve <- function(data,
     )
 }
 
-# set.seed(123)
-# 
-# df_cases <- data.frame(
-#   onset = as.Date("2026-09-01") +
-#     sample(0:30, 250, replace = TRUE),
-#   status = sample(
-#     c("Confirmed", "Probable", "Possible"),
-#     250,
-#     replace = TRUE,
-#     prob = c(0.6, 0.3, 0.1)
-#   )
-# )
-# 
-# epicurve(df_cases, x = "onset", group = "status",
-#          main_group = "Confirmed",
-#          group_order = c("Confirmed", "Probable", "Possible"),
-#          title = "Outbreak epicurve",
-#          subtitle = "By date of symptom onset")
 
- 
+
+library(dplyr)
+
+set.seed(123)
+n <- 300
+
+df <- tibble(
+  onset_date = as.Date("2026-01-05") + pmax(0, round(rnorm(n, mean = 40, sd = 15))),
+  status     = sample(c("Confirmed", "Probable", "Suspected"),
+                      n, replace = TRUE, prob = c(0.6, 0.25, 0.15)),
+  region     = sample(c("North", "South", "East", "West"), n, replace = TRUE)
+)
+
+# Pre-aggregated version, for testing the `y` argument
+df_counts <- df |>
+  count(onset_date, status, name = "cases")
+
+
+
+# Daily (default)
+epicurve(df, x = "onset_date", 
+         group = "status", 
+         main_group = "Confirmed",
+         title = "Outbreak epicurve", 
+         y_label = "Cases per day")
+
+# Weekly
+epicurve(df, x = "onset_date", group = "status", main_group = "Confirmed",
+         bin = "week", date_breaks = "1 week", y_label = "Cases per week")
+
+# Monthly
+epicurve(df, x = "onset_date", group = "status", main_group = "Confirmed",
+         bin = "month", date_breaks = "1 month", date_labels = "%b %Y",
+         y_label = "Cases per month")
+
+# Fixed 3-day bins
+epicurve(df, x = "onset_date", bin = 3)
+
+# Pre-aggregated counts via `y`
+epicurve(df_counts, x = "onset_date", y = "cases", group = "status", bin = "week")
+
+
+
