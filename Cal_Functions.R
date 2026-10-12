@@ -4547,13 +4547,24 @@ epicurve <- function(data,
   # ---- Plot ----------------------------------------------------------------
   p <- ggplot2::ggplot(
     plot_df,
-    ggplot2::aes(x = .data[[x]], y = n, width = bar_w,
-                 fill = if (is.null(group)) NULL else .data[[group]])
-  ) +
-    ggplot2::geom_col(
-      colour = "white", linewidth = 0.3,
-      position = ggplot2::position_stack(reverse = TRUE)
-    ) +
+    ggplot2::aes(x = .data[[x]], y = n, width = bar_w)
+  )
+  
+  if (is.null(group)) {
+    # Single series: constant fill, no legend
+    p <- p + ggplot2::geom_col(fill = colour[1],
+                               colour = "white", linewidth = 0.3)
+  } else {
+    p <- p +
+      ggplot2::geom_col(
+        ggplot2::aes(fill = .data[[group]]),
+        colour = "white", linewidth = 0.3,
+        position = ggplot2::position_stack(reverse = TRUE)
+      ) +
+      ggplot2::scale_fill_manual(values = colour)
+  }
+  
+  p <- p +
     ggplot2::scale_y_continuous(
       expand = ggplot2::expansion(mult = c(0, 0.05)),
       breaks = function(lims) {
@@ -4572,12 +4583,6 @@ epicurve <- function(data,
       date_breaks = date_breaks, date_labels = date_labels,
       expand = ggplot2::expansion(mult = 0.02)
     )
-  }
-  
-  p <- if (is.null(group)) {
-    p + ggplot2::scale_fill_manual(values = colour[1], guide = "none")
-  } else {
-    p + ggplot2::scale_fill_manual(values = colour)
   }
   
   # ---- Theme ---------------------------------------------------------------
@@ -4612,45 +4617,45 @@ epicurve <- function(data,
 
 
 
-library(dplyr)
-
-set.seed(123)
-n <- 300
-
-df <- tibble(
-  onset_date = as.Date("2026-01-05") + pmax(0, round(rnorm(n, mean = 40, sd = 15))),
-  status     = sample(c("Confirmed", "Probable", "Suspected"),
-                      n, replace = TRUE, prob = c(0.6, 0.25, 0.15)),
-  region     = sample(c("North", "South", "East", "West"), n, replace = TRUE)
-)
-
-# Pre-aggregated version, for testing the `y` argument
-df_counts <- df |>
-  count(onset_date, status, name = "cases")
-
-
-
-# Daily (default)
-epicurve(df, x = "onset_date", 
-         group = "status", 
-         main_group = "Confirmed",
-         title = "Outbreak epicurve", 
-         y_label = "Cases per day")
-
-# Weekly
-epicurve(df, x = "onset_date", group = "status", main_group = "Confirmed",
-         bin = "week", date_breaks = "1 week", y_label = "Cases per week")
-
-# Monthly
-epicurve(df, x = "onset_date", group = "status", main_group = "Confirmed",
-         bin = "month", date_breaks = "1 month", date_labels = "%b %Y",
-         y_label = "Cases per month")
-
-# Fixed 3-day bins
-epicurve(df, x = "onset_date", bin = 3)
-
-# Pre-aggregated counts via `y`
-epicurve(df_counts, x = "onset_date", y = "cases", group = "status", bin = "week")
+# library(dplyr)
+# 
+# set.seed(123)
+# n <- 300
+# 
+# df <- tibble(
+#   onset_date = as.Date("2026-01-05") + pmax(0, round(rnorm(n, mean = 40, sd = 15))),
+#   status     = sample(c("Confirmed", "Probable", "Suspected"),
+#                       n, replace = TRUE, prob = c(0.6, 0.25, 0.15)),
+#   region     = sample(c("North", "South", "East", "West"), n, replace = TRUE)
+# )
+# 
+# # Pre-aggregated version, for testing the `y` argument
+# df_counts <- df |>
+#   count(onset_date, status, name = "cases")
+# 
+# 
+# 
+# # Daily (default)
+# epicurve(df, x = "onset_date", 
+#          group = "status", 
+#          main_group = "Confirmed",
+#          title = "Outbreak epicurve", 
+#          y_label = "Cases per day")
+# 
+# # Weekly
+# epicurve(df, x = "onset_date", group = "status", main_group = "Confirmed",
+#          bin = "week", date_breaks = "1 week", y_label = "Cases per week")
+# 
+# # Monthly
+# epicurve(df, x = "onset_date", group = "status", main_group = "Confirmed",
+#          bin = "month", date_breaks = "1 month", date_labels = "%b %Y",
+#          y_label = "Cases per month")
+# 
+# # Fixed 3-day bins
+# epicurve(df, x = "onset_date", bin = 3)
+# 
+# # Pre-aggregated counts via `y`
+# epicurve(df_counts, x = "onset_date", y = "cases", group = "status", bin = "week")
 
 
 
