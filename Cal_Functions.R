@@ -3758,6 +3758,159 @@ cal_forest_plot <- function(fit_or_tbl,
 # forest_obj <- cal_forest_plot(fit, family = "RR");forest_obj   # Risk Ratio
 # forest_obj <- cal_forest_plot(fit, family = "Risk");forest_obj # Absolute Risk
 
+#########################
+# cal_forest_plot_updated
+#########################
+
+# this includes a call to exclude variables out of the final if you so wish
+cal_forest_plot_updated <- function(fit_or_tbl,
+                            family = "OR",
+                            exclude = NULL,
+                            col_names = c("estimate", "ci", "p.value"),
+                            graph.pos = 2,
+                            boxsize = 0.3,
+                            title_line_color = "darkblue",
+                            exponentiate = TRUE,
+                            indent_spaces = 5) {
+  
+  if (!requireNamespace("forestplot", quietly = TRUE)) {
+    stop("Package 'forestplot' is required for cal_forest_plot()", call. = FALSE)
+  }
+  
+  library(dplyr)
+  library(forestplot)
+  library(gtsummary)
+  library(tidyselect)
+  
+  # If input is a GLM/fit, convert to tbl_regression internally
+  if (inherits(fit_or_tbl, "glm") || inherits(fit_or_tbl, "lm")) {
+    
+    x <- gtsummary::tbl_regression(
+      fit_or_tbl,
+      exponentiate = exponentiate
+    )
+    
+    if (!is.null(exclude)) {
+      
+      x$table_body <- x$table_body %>%
+        dplyr::filter(!variable %in% exclude)
+      
+    }    
+  } else if (inherits(fit_or_tbl, c("tbl_regression", "tbl_uvregression"))) {
+    
+    x <- fit_or_tbl
+    
+  } else {
+    
+    stop(
+      "Input must be a glm/lm object or tbl_regression/tbl_uvregression object",
+      call. = FALSE
+    )
+    
+  }
+  
+  # Determine log scale and x-axis label
+  family <- toupper(family)
+  
+  xlog <- family %in% c("OR", "RR", "IRR")
+  
+  xlab <- switch(
+    family,
+    "OR" = "Odds Ratio",
+    "RR" = "Risk Ratio",
+    "IRR" = "Incidence Rate Ratio",
+    "RISK" = "Risk",
+    "Estimate"
+  )
+  
+  # Prepare main text table
+  txt_tb1 <- x %>%
+    gtsummary::modify_column_unhide() %>%
+    gtsummary::modify_fmt_fun(
+      contains("stat") ~ gtsummary::style_number
+    ) %>%
+    gtsummary::as_tibble(col_labels = FALSE)
+  
+  # Prepare header row
+  txt_tb2 <- x %>%
+    gtsummary::modify_column_unhide() %>%
+    gtsummary::as_tibble() %>%
+    names()
+  
+  txt_tb2 <- data.frame(
+    matrix(gsub("\\**", "", txt_tb2), nrow = 1),
+    stringsAsFactors = FALSE
+  )
+  
+  names(txt_tb2) <- names(txt_tb1)
+  
+  estimate_col <- which(names(txt_tb2) == "estimate")
+  
+  if (length(estimate_col) == 1) {
+    txt_tb2[1, estimate_col] <- xlab
+  }
+  
+  txt_tb <- bind_rows(txt_tb2, txt_tb1)
+  
+  # Numeric values for plotting
+  line_stats <- x$table_body %>%
+    select(all_of(c("estimate", "conf.low", "conf.high"))) %>%
+    rename_with(~ paste0(., "_num")) %>%
+    tibble::add_row(.before = 0)
+  
+  forestplot_tb <- bind_cols(txt_tb, line_stats)
+  
+  # Add CI column
+  forestplot_tb$ci <- c(NA, x$table_body$ci)
+  
+  # Identify summary rows
+  summary_rows <- c(TRUE, x$table_body$row_type == "label")
+  
+  forestplot_tb <- forestplot_tb %>%
+    mutate(..summary_row.. = summary_rows)
+  
+  # Indent non-summary rows
+  forestplot_tb <- forestplot_tb %>%
+    mutate(
+      label = ifelse(
+        ..summary_row..,
+        label,
+        paste0(strrep(" ", indent_spaces), label)
+      )
+    )
+  
+  # Prepare label columns
+  label_txt <- forestplot_tb %>%
+    select(all_of(c("label", col_names))) %>%
+    as.list() %>%
+    lapply(as.character)
+  
+  # Forest plot
+  forestplot::forestplot(
+    labeltext = label_txt,
+    mean = forestplot_tb$estimate_num,
+    lower = forestplot_tb$conf.low_num,
+    upper = forestplot_tb$conf.high_num,
+    is.summary = forestplot_tb$..summary_row..,
+    graph.pos = graph.pos,
+    lwd.zero = 2,
+    boxsize = boxsize,
+    graphwidth = grid::unit(5, "cm"),
+    hrzl_lines = list(
+      "2" = grid::gpar(
+        lwd = 2,
+        col = title_line_color
+      )
+    ),
+    xlog = xlog,
+    xlab = xlab,
+    col = forestplot::fpColors(
+      box = "darkblue",
+      line = "darkblue",
+      summary = "darkblue"
+    )
+  )
+}
 
 
 
